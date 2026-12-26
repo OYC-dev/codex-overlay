@@ -101,11 +101,13 @@ internal sealed partial class Overlay:Window
         if(message is 0x7e or 0x2e0 or 0x1a)Dispatcher.InvokeAsync(Place);
         return IntPtr.Zero;
     }
+    event Action? passthroughChanged;
     void SwitchPass()
     {
         state.Passthrough=!state.Passthrough;
         SetWindowLongW(hwnd,-20,Position.ClickThroughStyle(state.Passthrough,GetWindowLongW(hwnd,-20)));
         if((GetWindowLongW(hwnd,-20)&0x20)==0)state.Passthrough=false;
+        passthroughChanged?.Invoke();
         Draw();
     }
     public void Recover()

@@ -10,7 +10,7 @@
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <ApplicationIcon>overlay.ico</ApplicationIcon>
     <AssemblyName>CodexOverlay</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <Product>Codex Overlay</Product>
     <Description>Independent Windows usage and context monitor</Description>
   </PropertyGroup>

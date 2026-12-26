@@ -19,15 +19,9 @@ internal sealed partial class Overlay
         if(IsVisible&&!state.Passthrough)Activate();
         menu.IsOpen=true;
     }
-    internal ContextMenu CreateMenu(bool fromTray)
+    void ApplyMenuTheme(ContextMenu menu)
     {
         var theme=prefs.Light?Palette.Day:Palette.Night;
-        var sheet=new ResourceDictionary{Source=new Uri("pack://application:,,,/MenuTheme.xaml",UriKind.Absolute)};
-        var menu=new ContextMenu{
-            Placement=PlacementMode.MousePoint,FontSize=13.5,MinWidth=242,
-            MaxHeight=SystemParameters.WorkArea.Height-12,FontFamily=Palette.Font,
-            Style=(Style)sheet[typeof(ContextMenu)]};
-        menu.Resources.MergedDictionaries.Add(sheet);
         menu.Resources["Panel"]=theme.Surface;
         menu.Resources["Edge"]=theme.Edge;
         menu.Resources["Ink"]=theme.Ink;
@@ -35,14 +29,40 @@ internal sealed partial class Overlay
         menu.Resources["Hover"]=theme.Faint;
         menu.Resources["Divider"]=theme.Stroke;
         menu.Resources["Off"]=prefs.Light?System.Windows.Media.Brushes.LightSlateGray:System.Windows.Media.Brushes.SlateGray;
+    }
+    internal ContextMenu CreateMenu(bool fromTray)
+    {
+        var sheet=new ResourceDictionary{Source=new Uri("pack://application:,,,/MenuTheme.xaml",UriKind.Absolute)};
+        var menu=new ContextMenu{
+            Placement=PlacementMode.MousePoint,FontSize=13.5,MinWidth=242,
+            MaxHeight=SystemParameters.WorkArea.Height-12,FontFamily=Palette.Font,
+            Style=(Style)sheet[typeof(ContextMenu)]};
+        menu.Resources.MergedDictionaries.Add(sheet);
+        ApplyMenuTheme(menu);
         Separator Rule()=>new(){Style=(Style)sheet["Rule"]};
         var itemStyle=(Style)sheet[typeof(MenuItem)];
-        MenuItem Add(string text,Action click,bool? check=null,ItemsControl? group=null)
+        var checks=new List<(MenuItem Item,Func<bool> Read)>();
+        void RefreshChecks()
         {
-            var item=new MenuItem{Header=text,IsChecked=check??false,IsCheckable=check.HasValue,Style=itemStyle};
-            item.Click+=(_,e)=>{e.Handled=true;click();prefs.Save();Draw();};
+            // WPF toggles only the clicked item, even for mutually exclusive choices.
+            foreach(var (option,read) in checks)option.IsChecked=read();
+        }
+        // The hotkey and tray can change click-through while this menu is open.
+        menu.Opened+=(_,_)=>passthroughChanged+=RefreshChecks;
+        menu.Closed+=(_,_)=>passthroughChanged-=RefreshChecks;
+        void Add(string text,Action click,Func<bool>? check=null,ItemsControl? group=null)
+        {
+            var item=new MenuItem{Header=text,IsChecked=check?.Invoke()??false,IsCheckable=check!=null,
+                StaysOpenOnClick=check!=null,Style=itemStyle};
+            if(check!=null)checks.Add((item,check));
+            item.Click+=(_,e)=>{
+                e.Handled=true;
+                click();
+                if(item.IsCheckable)RefreshChecks();
+                prefs.Save();
+                Draw();
+            };
             (group??menu).Items.Add(item);
-            return item;
         }
         MenuItem Group(string title)
         {
@@ -52,25 +72,25 @@ internal sealed partial class Overlay
         Add("한도 새로고침",()=>{if(manual.CurrentCount==0)manual.Release();});
         if(state.Checked is DateTimeOffset stamp)menu.Items.Add(new MenuItem{Header="한도 확인  "+Usage.Kst(stamp.ToUnixTimeSeconds())+" KST",IsEnabled=false,Style=itemStyle});
         menu.Items.Add(Rule());
-        Add("밝은 테마",()=>prefs.Light=!prefs.Light,prefs.Light);
-        Add("채팅 제목 숨기기",()=>prefs.HideTitles=!prefs.HideTitles,prefs.HideTitles);
+        Add("밝은 테마",()=>{prefs.Light=!prefs.Light;ApplyMenuTheme(menu);},()=>prefs.Light);
+        Add("채팅 제목 숨기기",()=>prefs.HideTitles=!prefs.HideTitles,()=>prefs.HideTitles);
         var opacity=Group("불투명도");
         foreach(int pct in new[]{100,90,80,70,60,50})
-            Add(pct+"%",()=>Opacity=prefs.Opacity=pct/100d,Math.Abs(Opacity-pct/100d)<.01,opacity);
-        Add("항상 위에 표시",()=>Topmost=prefs.AlwaysOnTop=!prefs.AlwaysOnTop,prefs.AlwaysOnTop);
-        Add("위치 고정",()=>prefs.Locked=!prefs.Locked,prefs.Locked);
+            Add(pct+"%",()=>Opacity=prefs.Opacity=pct/100d,()=>Math.Abs(Opacity-pct/100d)<.01,opacity);
+        Add("항상 위에 표시",()=>Topmost=prefs.AlwaysOnTop=!prefs.AlwaysOnTop,()=>prefs.AlwaysOnTop);
+        Add("위치 고정",()=>prefs.Locked=!prefs.Locked,()=>prefs.Locked);
         Add("오른쪽 위로 이동",()=>{
             var area=Forms.Screen.PrimaryScreen!.WorkingArea;
             prefs.AnchorRight=anchor=area.Right-20;prefs.Top=top=area.Top+20;Place();
         });
-        Add(shortcut?"클릭 통과    Ctrl+Alt+F10":"클릭 통과 · 트레이에서 복구",SwitchPass,state.Passthrough);
+        Add(shortcut?"클릭 통과    Ctrl+Alt+F10":"클릭 통과 · 트레이에서 복구",SwitchPass,()=>state.Passthrough);
         var alerts=Group("알림");
-        Add("컨텍스트 경고",()=>prefs.ContextAlert=!prefs.ContextAlert,prefs.ContextAlert,alerts);
-        foreach(int pct in new[]{70,80,85,90,95})Add("경고 기준 "+pct+"%",()=>prefs.AlertAt=pct,prefs.AlertAt==pct,alerts);
+        Add("컨텍스트 경고",()=>prefs.ContextAlert=!prefs.ContextAlert,()=>prefs.ContextAlert,alerts);
+        foreach(int pct in new[]{70,80,85,90,95})Add("경고 기준 "+pct+"%",()=>prefs.AlertAt=pct,()=>prefs.AlertAt==pct,alerts);
         alerts.Items.Add(Rule());
-        Add("주간 잔여량 10% 이하",()=>prefs.UsageAlert=!prefs.UsageAlert,prefs.UsageAlert,alerts);
-        Add("초기화권 만료 24시간 전",()=>prefs.TicketAlert=!prefs.TicketAlert,prefs.TicketAlert,alerts);
-        Add("작업 완료",()=>prefs.DoneAlert=!prefs.DoneAlert,prefs.DoneAlert,alerts);
+        Add("주간 잔여량 10% 이하",()=>prefs.UsageAlert=!prefs.UsageAlert,()=>prefs.UsageAlert,alerts);
+        Add("초기화권 만료 24시간 전",()=>prefs.TicketAlert=!prefs.TicketAlert,()=>prefs.TicketAlert,alerts);
+        Add("작업 완료",()=>prefs.DoneAlert=!prefs.DoneAlert,()=>prefs.DoneAlert,alerts);
         menu.Items.Add(Rule());
         Add(IsVisible?"트레이로 숨기기":"오버레이 표시",()=>{if(IsVisible)Hide();else Recover();});
         Add("종료",Close);
